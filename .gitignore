@@ -17,3 +17,8 @@ data/
 # 临时
 *.png
 !src/**/Assets/*.png
+
+# 安装包构建产物
+artifacts/
+dist/
+installer/art/
