@@ -34,7 +34,17 @@ if ($Installer) {
     & (Join-Path $PSScriptRoot 'tools\make-installer-art.ps1')
     & $InnoSetup /Qp "/DAppVersion=$version" installer\PodLink.iss
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    Get-ChildItem dist -Filter "PodLink-Setup-$version.exe" | ForEach-Object { "installer: $($_.FullName)  ($([math]::Round($_.Length / 1MB, 1)) MB)" }
+
+    # Portable zip (same self-contained payload; settings/logs go to .\data next to the exe)
+    $zip = Join-Path $PSScriptRoot "dist\PodLink-$version-win-x64-portable.zip"
+    if (Test-Path $zip) { Remove-Item $zip }
+    Compress-Archive -Path "$payload\*" -DestinationPath $zip -CompressionLevel Optimal
+
+    # SHA-256 checksums for the release assets
+    $assets = Get-ChildItem dist -File | Where-Object { $_.Name -like "PodLink-*$version*" -and $_.Extension -in '.exe', '.zip' }
+    $assets | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } |
+        Set-Content (Join-Path $PSScriptRoot "dist\SHA256SUMS-$version.txt") -Encoding ascii
+    $assets | ForEach-Object { "asset: $($_.FullName)  ($([math]::Round($_.Length / 1MB, 1)) MB)" }
     exit 0
 }
 
