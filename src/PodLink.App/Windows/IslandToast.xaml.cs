@@ -19,10 +19,85 @@ public partial class IslandToast : Window
     {
         InitializeComponent();
         SourceInitialized += (_, _) => WindowEffects.MakeToolWindow(this, noActivate: true);
-        _timer.Tick += (_, _) => { if (!Island.IsMouseOver) AnimateOut(); };
+        _timer.Tick += (_, _) => { if (!Island.IsMouseOver && !_dragging) AnimateOut(); };
         var bud = Glyphs.Bud(right: false, height: 20);
         if (bud is System.Windows.Shapes.Shape s) s.Fill = Brushes.White;
         IconHost.Content = bud;
+
+        // 按住胶囊往上划即可收起（按钮自己处理点击，不会触发拖动）
+        Island.MouseLeftButtonDown += OnDragStart;
+        Island.MouseMove += OnDragMove;
+        Island.MouseLeftButtonUp += (_, e) => { if (_dragging) { e.Handled = true; Island.ReleaseMouseCapture(); } };
+        Island.LostMouseCapture += (_, _) => OnDragEnd();
+    }
+
+    private const double DismissDistance = 28;   // 上划超过这个距离松手即收起
+    private const double DismissVelocity = 0.45; // 或者快速上甩（像素/毫秒）
+    private bool _dragging;
+    private double _dragStartY, _dragOffset, _lastY;
+    private long _lastTick;
+    private double _velocity;
+
+    private void OnDragStart(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (_closing || Island.Opacity < 0.99) return;
+        _dragging = true;
+        _dragStartY = _lastY = e.GetPosition(this).Y;
+        _lastTick = Environment.TickCount64;
+        _velocity = 0;
+        _dragOffset = 0;
+        // 停住正在进行的动画，从当前位置开始跟手
+        DropSlide.BeginAnimation(TranslateTransform.YProperty, null);
+        DropSlide.Y = 0;
+        Island.CaptureMouse();
+        e.Handled = true;
+    }
+
+    private void OnDragMove(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (!_dragging) return;
+        double y = e.GetPosition(this).Y;
+        long now = Environment.TickCount64;
+        if (now > _lastTick) _velocity = (y - _lastY) / (now - _lastTick);
+        _lastY = y; _lastTick = now;
+
+        double dy = y - _dragStartY;
+        // 往上跟手；往下有阻尼，只能轻微拉动
+        _dragOffset = dy < 0 ? dy : 10 * (1 - Math.Exp(-dy / 30));
+        DropSlide.Y = _dragOffset;
+        Island.BeginAnimation(OpacityProperty, null);
+        Island.Opacity = dy < 0 ? Math.Max(0.25, 1 + dy / 120) : 1;
+    }
+
+    private void OnDragEnd()
+    {
+        if (!_dragging) return;
+        _dragging = false;
+        bool flick = _velocity < -DismissVelocity && Environment.TickCount64 - _lastTick < 120;
+        if (_dragOffset < -DismissDistance || flick)
+        {
+            SwipeAway();
+            return;
+        }
+        // 回弹
+        DropSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(380))
+        {
+            EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.5 },
+        });
+        Island.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(200)));
+    }
+
+    /// <summary>顺着上划方向滑出屏幕顶部。</summary>
+    private void SwipeAway()
+    {
+        _closing = true;
+        IsBusy = false;
+        _timer.Stop();
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var slide = new DoubleAnimation(-(Island.ActualHeight + 30), TimeSpan.FromMilliseconds(220)) { EasingFunction = ease };
+        slide.Completed += (_, _) => { if (_closing) Hide(); };
+        DropSlide.BeginAnimation(TranslateTransform.YProperty, slide);
+        Island.BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
     }
 
     /// <summary>当前是否显示着"连接中"这类常驻提示。</summary>
