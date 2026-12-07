@@ -32,6 +32,9 @@ public sealed class AppSettings
     /// <summary>连接成功后（戴着耳机时）在耳机里播放提示音。</summary>
     public bool ConnectChime { get; set; } = true;
     public bool LaunchAtStartup { get; set; }
+    /// <summary>全局快捷键（连接/断开）：修饰键位（Alt=1 Ctrl=2 Shift=4 Win=8）与虚拟键码，键码为 0 表示未设置。</summary>
+    public int HotkeyModifiers { get; set; }
+    public int HotkeyKey { get; set; }
     /// <summary>连接过程中被临时静音的扬声器；程序异常退出后下次启动据此恢复。</summary>
     public string? PendingUnmuteEndpoint { get; set; }
     public int PopupMinRssi { get; set; } = -72;

@@ -1,5 +1,7 @@
 using System.Windows;
+using PodLink.App.Interop;
 using PodLink.App.Theming;
+using PodLink.Core.Platform;
 using PodLink.App.Windows;
 using PodLink.Core.Diagnostics;
 using PodLink.Core.Engine;
@@ -19,7 +21,9 @@ public partial class App : Application
     private TrayFlyout? _flyout;
     private PodsPopup? _popup;
     private IslandToast? _toast;
+    private GlobalHotkey? _hotkey;
     private EngineView? _lastView;
+    private string _dataDir = "";
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -39,7 +43,7 @@ public partial class App : Application
             while (_showEvent.WaitOne()) Dispatcher.BeginInvoke(() => _flyout?.Toggle());
         }) { IsBackground = true }.Start();
 
-        string dataDir = ResolveDataDir();
+        string dataDir = _dataDir = ResolveDataDir();
         Log.Init(Path.Combine(dataDir, "logs"));
         var settings = AppSettings.Load(Path.Combine(dataDir, "settings.json"));
         Log.Verbose = settings.VerboseLog;
@@ -63,13 +67,26 @@ public partial class App : Application
         _flyout.DisconnectRequested += _engine.DisconnectNow;
         _flyout.SettingsChanged += _engine.ApplySettings;
         _flyout.ExitRequested += ExitApp;
+        _flyout.DiagnoseRequested += RunDiagnostics;
+
+        // 全局快捷键：连接/断开
+        _hotkey = new GlobalHotkey();
+        _hotkey.Pressed += _engine.ToggleNow;
+        _flyout.ApplyHotkey = (mods, vk) => _hotkey.Register(mods, vk);
+        _flyout.HotkeyRecording += recording =>
+        {
+            if (recording) _hotkey.Unregister();
+            else _hotkey.Register(settings.HotkeyModifiers, settings.HotkeyKey);
+        };
+        if (!_hotkey.Register(settings.HotkeyModifiers, settings.HotkeyKey))
+            Log.Warn($"快捷键 {HotkeyFormat.Format(settings.HotkeyModifiers, settings.HotkeyKey)} 注册失败（可能被其他程序占用）");
 
         _popup.ConnectRequested += _engine.ConnectNow;
         _popup.DisconnectRequested += _engine.DisconnectNow;
         _popup.Dismissed += _engine.NotifyPopupClosed;
 
         _engine.StateChanged += v => Dispatcher.BeginInvoke(() => OnState(v));
-        _engine.PopupRequested += () => Dispatcher.BeginInvoke(() => { if (_lastView is { } v) _popup.ShowFor(v); });
+        _engine.PopupRequested += () => Dispatcher.BeginInvoke(ShowLidPopup);
         _engine.PopupDismissRequested += () => Dispatcher.BeginInvoke(() => _popup.AnimateOut());
         _engine.ToastRequested += t => Dispatcher.BeginInvoke(() => ShowToast(t));
 
@@ -80,8 +97,52 @@ public partial class App : Application
         }
         _engine.Start();
 
-        if (!e.Args.Contains("--background"))
+        if (!e.Args.Contains("--background") && !FullScreenDetector.IsActive())
             _toast.Present("PodLink 已在后台运行", "打开充电盒或戴上耳机即可自动连接", side: null);
+    }
+
+    /// <summary>开盖弹窗；全屏（游戏、视频、演示）时改为顶部小胶囊，不遮挡画面。</summary>
+    private void ShowLidPopup()
+    {
+        if (_lastView is not { } v) return;
+        if (FullScreenDetector.IsActive())
+        {
+            Log.Info("全屏中：开盖弹窗改为胶囊提示");
+            _engine?.NotifyPopupClosed();
+            var p = v.Pods;
+            string battery = p is null ? "" : string.Join(" · ", new[]
+            {
+                p.LeftBattery is int l ? $"左 {l}%" : null,
+                p.RightBattery is int r ? $"右 {r}%" : null,
+                p.CaseBattery is int c ? $"盒 {c}%" : null,
+            }.Where(x => x is not null));
+            var (status, _) = ViewText.Status(v);
+            _toast?.Present(v.DisplayName, battery.Length > 0 ? $"{battery} · {status}" : status);
+            return;
+        }
+        _popup?.ShowFor(v);
+    }
+
+    private async void RunDiagnostics()
+    {
+        if (_engine is null) return;
+        _toast?.Present("PodLink 诊断", "正在检查蓝牙、驱动和音频设备…", busy: true);
+        try
+        {
+            string text = await _engine.BuildDiagnosticsAsync();
+            string dir = Path.Combine(_dataDir, "diagnostics");
+            Directory.CreateDirectory(dir);
+            string path = Path.Combine(dir, $"诊断报告-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
+            await File.WriteAllTextAsync(path, text, new System.Text.UTF8Encoding(true));
+            Log.Info($"已生成诊断报告 {path}");
+            _toast?.Present("诊断报告已生成", "已用记事本打开，结论与建议在最前面");
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            Log.Error("生成诊断报告失败", ex);
+            _toast?.Present("诊断失败", ex.Message);
+        }
     }
 
     /// <summary>演示模式：不启动引擎，用模拟数据展示界面（用于检查视觉效果）。</summary>
@@ -133,7 +194,7 @@ public partial class App : Application
             if (_toast?.IsBusy == true || !popupOpen)
                 _toast?.Present(v.DisplayName, "没能连上，耳机可能正被其他设备使用", "重试", _engine!.ConnectNow);
         }
-        else if (v.Link != PcLinkState.Connecting && _toast?.IsBusy == true)
+        else if (prev?.Link == PcLinkState.Connecting && v.Link != PcLinkState.Connecting && _toast?.IsBusy == true)
         {
             _toast.AnimateOut();
         }
@@ -141,13 +202,15 @@ public partial class App : Application
 
     private void ShowToast(ToastRequest t)
     {
+        if (t.Minor && FullScreenDetector.IsActive()) return; // 全屏时不打扰
         Action? action = t.Action switch
         {
             ToastAction.Connect => _engine!.ConnectNow,
             ToastAction.Disconnect => _engine!.DisconnectNow,
+            ToastAction.Diagnose => RunDiagnostics,
             _ => null,
         };
-        _toast?.Present(t.Title, t.Message, t.ActionText, action, t.Side);
+        _toast?.Present(t.Title, t.Message, t.ActionText, action, t.Side, warn: t.Warning);
     }
 
     private static string ResolveDataDir()
@@ -171,6 +234,7 @@ public partial class App : Application
     private void ExitApp()
     {
         Log.Info("PodLink 退出");
+        _hotkey?.Dispose();
         _engine?.Dispose();
         _tray?.Dispose();
         Shutdown();

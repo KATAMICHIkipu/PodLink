@@ -27,9 +27,15 @@ public sealed record EngineView(
     public PodsModelInfo? Model => Pods?.Model ?? (Device is null ? null : AirPodsModels.Get(Device.ProductId));
 }
 
-public enum ToastAction { None, Connect, Disconnect }
+public enum ToastAction { None, Connect, Disconnect, Diagnose }
 
-public sealed record ToastRequest(string Title, string Message, ToastAction Action = ToastAction.None, string? ActionText = null, string? Side = null);
+/// <param name="Warning">右侧小字用警示色（如低电量）。</param>
+/// <param name="Minor">次要提示：全屏时不显示。</param>
+public sealed record ToastRequest(string Title, string Message, ToastAction Action = ToastAction.None, string? ActionText = null,
+    string? Side = null, bool Warning = false, bool Minor = false);
+
+/// <summary>一次连接尝试的记录（用于诊断）。</summary>
+public sealed record ConnectRecord(DateTime At, string Reason, double? Seconds, bool? MicReady, string Result);
 
 /// <summary>
 /// 核心策略引擎：把 BLE 广播（开盖/入耳/对端状态）、本机连接状态、电脑音频活动、锁屏等
@@ -80,6 +86,14 @@ public sealed class PodLinkEngine : IDisposable
     private DateTime? _micUntil;
     private readonly Dictionary<(bool Render, AudioRole Role), string> _savedDefaults = new();
 
+    // —— 电量提醒 / 诊断 ——
+    private int _lowNotified = 100;          // 本轮放电已提醒过的最低档位（100 = 未提醒）
+    private readonly List<ConnectRecord> _history = new();
+    private DateTime _attemptAt;
+    private string _attemptReason = "";
+    private double? _attemptSeconds;
+    private bool _warnedSlow, _warnedMic;   // 每次运行只主动提示一次
+
     private readonly Queue<bool> _audioSamples = new();
     private bool _pcAudioActive;
     private DateTime _pcAudioSilentSince = DateTime.UtcNow;
@@ -127,6 +141,40 @@ public sealed class PodLinkEngine : IDisposable
     public void ConnectNow() => Post(() => { _manualHold = false; _takenOver = false; Connect(ConnectReason.Manual); return Task.CompletedTask; });
 
     public void DisconnectNow() => Post(() => { _manualHold = true; Disconnect("手动断开"); return Task.CompletedTask; });
+
+    /// <summary>快捷键：已连接（或连接中）则断开，否则连接。</summary>
+    public void ToggleNow() => Post(() =>
+    {
+        if (_link is PcLinkState.Connected or PcLinkState.Connecting)
+        {
+            _manualHold = true;
+            Disconnect("快捷键");
+            ToastRequested?.Invoke(new ToastRequest(_device?.Name ?? "AirPods", "已从此电脑断开"));
+        }
+        else
+        {
+            _manualHold = false;
+            _takenOver = false;
+            Connect(ConnectReason.Manual);
+        }
+        return Task.CompletedTask;
+    });
+
+    /// <summary>生成诊断报告文本（在引擎线程上采集）。</summary>
+    public Task<string> BuildDiagnosticsAsync()
+    {
+        var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Post(async () =>
+        {
+            try
+            {
+                if (_device is null) Discover();
+                tcs.SetResult(await DiagnosticReport.BuildAsync(_audio, _device, _pods, _link, _history.ToList()));
+            }
+            catch (Exception ex) { tcs.SetException(ex); }
+        });
+        return tcs.Task;
+    }
 
     public void NotifyPopupClosed() => Post(() => { _popupOpen = false; return Task.CompletedTask; });
 
@@ -191,6 +239,7 @@ public sealed class PodLinkEngine : IDisposable
                 else if (now - _linkActionAt > TimeSpan.FromSeconds(45))
                 {
                     Log.Warn("连接超时");
+                    AddRecord(null, null, "超时（45 秒未连上）");
                     ReleaseSpeakerGuard(resume: false);
                     _stage = ConnectStage.None;
                     SetLink(PcLinkState.Disconnected);
@@ -238,7 +287,19 @@ public sealed class PodLinkEngine : IDisposable
         SetLink(PcLinkState.Connected);
         _takenOver = false;
         Log.Info("耳机已连接到本机");
-        ApplyDefaults();
+        if (wasConnecting)
+        {
+            _attemptSeconds = (DateTime.UtcNow - _linkActionAt).TotalSeconds;
+            if (_attemptSeconds > 20 && !_warnedSlow)
+            {
+                _warnedSlow = true;
+                int secs = (int)_attemptSeconds;
+                // 稍后再提示，避免盖掉"已连接"胶囊
+                _ = Task.Delay(4000).ContinueWith(_ => ToastRequested?.Invoke(new ToastRequest(
+                    $"这次连接用了 {secs} 秒", "通常是蓝牙驱动的问题，可以查看诊断建议", ToastAction.Diagnose, "诊断")));
+            }
+        }
+        ApplyDefaults(trackAttempt: wasConnecting);
         ReleaseSpeakerGuard(resume: true);
         if (!wasConnecting) Log.Info("（非本程序发起的连接）");
         else if (_settings.ConnectChime)
@@ -249,14 +310,48 @@ public sealed class PodLinkEngine : IDisposable
         }
     }
 
+    private bool _attemptPending;
+
+    private void AddRecord(double? seconds, bool? micReady, string result)
+    {
+        _attemptPending = false;
+        _history.Add(new ConnectRecord(_attemptAt, _attemptReason, seconds, micReady, result));
+        if (_history.Count > 10) _history.RemoveAt(0);
+    }
+
+    // ———————————————— 电量提醒 ————————————————
+
+    /// <summary>连接到本机且戴着时，戴着的耳机电量降到 20% / 10% 各提醒一次；回升到 30% 以上后重置。</summary>
+    private void CheckBattery(PodsSnapshot s)
+    {
+        if (_link != PcLinkState.Connected) return;
+        var worn = new List<(string Side, int Level)>();
+        if (s.LeftInEar && s.LeftBattery is int l && !s.LeftCharging) worn.Add(("左", l));
+        if (s.RightInEar && s.RightBattery is int r && !s.RightCharging) worn.Add(("右", r));
+        if (worn.Count == 0) return;
+        int min = worn.Min(x => x.Level);
+        if (min >= 30) { _lowNotified = 100; return; }
+        int tier = min <= 10 ? 10 : min <= 20 ? 20 : 100;
+        if (tier >= _lowNotified) return;
+        _lowNotified = tier;
+        Log.Info($"耳机电量低：{string.Join(" ", worn.Select(x => $"{x.Side}{x.Level}%"))}");
+        string detail = worn.Count == 2 && worn[0].Level != worn[1].Level
+            ? $"左 {worn[0].Level}% · 右 {worn[1].Level}%"
+            : $"剩余 {min}%";
+        ToastRequested?.Invoke(new ToastRequest(
+            tier == 10 ? "耳机电量即将耗尽" : "耳机电量低",
+            $"{detail}，请及时放回充电盒充电", Side: $"{min}%", Warning: true));
+    }
+
     // ———————————————— 默认设备 ————————————————
 
     private bool IsOurEndpoint(string? id) =>
         id is not null && _device is not null && _device.Endpoints.Any(e => string.Equals(e.EndpointId, id, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>连接后把播放（以及可选的麦克风/通话）默认设备切到耳机，并记下原设备以便断开后恢复。</summary>
-    private void ApplyDefaults()
+    private void ApplyDefaults(bool trackAttempt)
     {
+        _attemptPending = trackAttempt;
         if (_device is null) return;
         if (_settings.SetAsDefaultOutput && _audio.GetActiveRenderEndpointId(_device) is { } ep)
         {
@@ -265,8 +360,8 @@ public sealed class PodLinkEngine : IDisposable
                 : [AudioRole.Console, AudioRole.Multimedia];
             SwitchDefault(render: true, ep, roles, "播放");
         }
-        // 麦克风端点通常比播放端点晚几秒就绪，之后在轮询中补设
-        _micUntil = _settings.SetAsDefaultMic ? DateTime.UtcNow + TimeSpan.FromSeconds(40) : null;
+        // 麦克风端点通常比播放端点晚几秒就绪，之后在轮询中检查（同时用于诊断）
+        _micUntil = DateTime.UtcNow + TimeSpan.FromSeconds(40);
         TrySetMicDefault();
     }
 
@@ -276,12 +371,21 @@ public sealed class PodLinkEngine : IDisposable
         if (_audio.GetActiveEndpointId(_device, render: false) is { } mic)
         {
             _micUntil = null;
-            SwitchDefault(render: false, mic, [AudioRole.Console, AudioRole.Multimedia, AudioRole.Communications], "麦克风");
+            if (_attemptPending) AddRecord(_attemptSeconds, true, "已连接");
+            if (_settings.SetAsDefaultMic)
+                SwitchDefault(render: false, mic, [AudioRole.Console, AudioRole.Multimedia, AudioRole.Communications], "麦克风");
         }
         else if (DateTime.UtcNow > until)
         {
             _micUntil = null;
-            Log.Warn("耳机麦克风未就绪，未切换默认麦克风（可能需要更新蓝牙/音频驱动）");
+            if (_attemptPending) AddRecord(_attemptSeconds, false, "已连接，但麦克风未出现");
+            Log.Warn("耳机麦克风未就绪（可能需要更新蓝牙/音频驱动）");
+            if (!_warnedMic)
+            {
+                _warnedMic = true;
+                ToastRequested?.Invoke(new ToastRequest("没有检测到耳机麦克风", "通话和会议将无法使用耳机收音",
+                    ToastAction.Diagnose, "诊断"));
+            }
         }
     }
 
@@ -303,6 +407,7 @@ public sealed class PodLinkEngine : IDisposable
     /// <summary>断开后把默认设备恢复为连接前的设备（仍然可用的才恢复）。</summary>
     private void RestoreDefaults()
     {
+        if (_attemptPending) AddRecord(_attemptSeconds, null, "已连接，麦克风就绪前断开");
         _micUntil = null;
         _chimeUntil = null;
         if (_savedDefaults.Count == 0) return;
@@ -408,6 +513,9 @@ public sealed class PodLinkEngine : IDisposable
         _stage = ConnectStage.Link;
         SetLink(PcLinkState.Connecting);
         _linkActionAt = DateTime.UtcNow;
+        _attemptAt = DateTime.Now;
+        _attemptReason = reason.ToString();
+        _attemptSeconds = null;
         _connectSent.Clear();
         _lastEpStates = "";
         // 开盖预连接时耳机还在盒里，不打断电脑上的播放；戴上时再处理
@@ -415,6 +523,7 @@ public sealed class PodLinkEngine : IDisposable
         if (!_audio.Connect(_device, _connectSent))
         {
             Log.Warn("KS 连接请求未被驱动接受");
+            AddRecord(null, null, "驱动未接受连接请求");
             _stage = ConnectStage.None;
             SetLink(PcLinkState.Disconnected);
             if (reason == ConnectReason.Manual)
@@ -468,6 +577,7 @@ public sealed class PodLinkEngine : IDisposable
         }
 
         HandleReturnToCase(s);
+        CheckBattery(s);
         await HandleEarChangeAsync(s);
         Publish();
     }
@@ -494,7 +604,7 @@ public sealed class PodLinkEngine : IDisposable
         bool charging = s.LeftCharging || s.RightCharging;
         ToastRequested?.Invoke(new ToastRequest("耳机已放回充电盒",
             charging ? $"{pods} · 正在充电" : pods,
-            Side: s.CaseBattery is int c ? $"盒 {c}%" : null));
+            Side: s.CaseBattery is int c ? $"盒 {c}%" : null, Minor: true));
     }
 
     private void OnLidOpened(PodsSnapshot s)

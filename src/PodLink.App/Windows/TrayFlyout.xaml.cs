@@ -1,6 +1,7 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using PodLink.App.Controls;
@@ -24,6 +25,14 @@ public partial class TrayFlyout : Window
     public event Action? DisconnectRequested;
     public event Action? SettingsChanged;
     public event Action? ExitRequested;
+    public event Action? DiagnoseRequested;
+    /// <summary>开始/结束录制快捷键（录制期间应暂时注销已有快捷键，否则按下时会被系统拦走）。</summary>
+    public event Action<bool>? HotkeyRecording;
+    /// <summary>应用新的快捷键，返回是否注册成功（失败通常是被其他程序占用）。</summary>
+    public Func<int, int, bool>? ApplyHotkey { get; set; }
+
+    private const string HotkeyDefaultHint = "点击右侧后按下按键。可用单个功能键（如 F9、Pause）或组合键（如 Ctrl + Alt + P）；录制时按 Backspace 清除，Esc 取消。";
+    private bool _recording;
 
     public TrayFlyout(AppSettings settings)
     {
@@ -35,8 +44,106 @@ public partial class TrayFlyout : Window
         Spotlight.Fill = ThemeManager.SpotlightBrush();
         ThemeManager.Changed += () => Spotlight.Fill = ThemeManager.SpotlightBrush();
         SourceInitialized += (_, _) => WindowEffects.MakeToolWindow(this, noActivate: false);
-        Deactivated += (_, _) => AnimateOut();
+        Deactivated += (_, _) => { StopRecording(); AnimateOut(); };
+        PreviewKeyDown += OnPreviewKeyDown;
         LoadSettings();
+    }
+
+    // ———————————————— 快捷键录制 ————————————————
+
+    private void OnHotkeyClick(object sender, RoutedEventArgs e)
+    {
+        if (_recording) { StopRecording(); return; }
+        _recording = true;
+        HotkeyRecording?.Invoke(true);
+        HotkeyText.Text = "请按下按键…";
+        HotkeyButton.SetResourceReference(BorderBrushProperty, "Accent");
+        SetHotkeyHint(HotkeyDefaultHint, warn: false);
+        Keyboard.Focus(HotkeyButton);
+    }
+
+    private void OnPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (!_recording) return;
+        e.Handled = true;
+        var key = e.Key switch { Key.System => e.SystemKey, Key.ImeProcessed => e.ImeProcessedKey, _ => e.Key };
+        var mods = Keyboard.Modifiers;
+
+        if (HotkeyFormat.IsModifierKey(key))
+        {
+            // 只按了修饰键：实时显示，等待主键
+            HotkeyText.Text = $"{HotkeyFormat.Modifiers(mods)} + …";
+            return;
+        }
+        if (mods == ModifierKeys.None && key == Key.Escape) { StopRecording(); return; }
+        if (mods == ModifierKeys.None && key is Key.Back or Key.Delete) { CommitHotkey(0, 0); return; }
+        if ((mods & ~ModifierKeys.Shift) == ModifierKeys.None && HotkeyFormat.IsTypingKey(key))
+        {
+            SetHotkeyHint("这个键会影响正常打字。单独使用请选 F1–F24、Pause、Insert 等键，或加上 Ctrl / Alt / Win 组合。", warn: true);
+            HotkeyText.Text = "请按下按键…";
+            return;
+        }
+        CommitHotkey((int)mods, KeyInterop.VirtualKeyFromKey(key));
+    }
+
+    private void CommitHotkey(int mods, int vk)
+    {
+        int oldMods = _settings.HotkeyModifiers, oldKey = _settings.HotkeyKey;
+        bool ok = ApplyHotkey?.Invoke(mods, vk) ?? true;
+        if (ok)
+        {
+            _settings.HotkeyModifiers = mods;
+            _settings.HotkeyKey = vk;
+            SettingsChanged?.Invoke();
+            Log.Info($"快捷键设为 {HotkeyFormat.Format(mods, vk)}");
+        }
+        StopRecording();
+        if (!ok)
+        {
+            _settings.HotkeyModifiers = oldMods;
+            _settings.HotkeyKey = oldKey;
+            SetHotkeyHint($"「{HotkeyFormat.Format(mods, vk)}」已被其他程序占用，请换一个。", warn: true);
+        }
+    }
+
+    private void StopRecording()
+    {
+        if (!_recording) return;
+        _recording = false;
+        HotkeyRecording?.Invoke(false); // 重新注册当前设置中的快捷键
+        UpdateHotkeyView();
+    }
+
+    private void UpdateHotkeyView()
+    {
+        HotkeyText.Text = HotkeyFormat.Format(_settings.HotkeyModifiers, _settings.HotkeyKey);
+        HotkeyButton.SetResourceReference(BorderBrushProperty, "CardStroke");
+        SetHotkeyHint(HotkeyDefaultHint, warn: false);
+    }
+
+    private void SetHotkeyHint(string text, bool warn)
+    {
+        HotkeyHint.Text = text;
+        HotkeyHint.SetResourceReference(TextBlock.ForegroundProperty, warn ? "Danger" : "TextTertiary");
+    }
+
+    /// <summary>屏幕较矮时压缩开关列表的高度，保证面板不超出工作区。</summary>
+    private void FitToWorkArea()
+    {
+        TogglesScroll.MaxHeight = double.PositiveInfinity;
+        UpdateLayout();
+        double overflow = ActualHeight - SystemParameters.WorkArea.Height;
+        if (overflow > 0)
+        {
+            TogglesScroll.MaxHeight = Math.Max(140, TogglesScroll.ActualHeight - overflow);
+            UpdateLayout();
+        }
+    }
+
+    private void OnDiagnose(object sender, RoutedEventArgs e)
+    {
+        AnimateOut();
+        DiagnoseRequested?.Invoke();
     }
 
     /// <summary>刚因失焦关闭时，托盘点击不应立即重新打开（避免"点图标关不掉"）。</summary>
@@ -48,7 +155,7 @@ public partial class TrayFlyout : Window
         if (RecentlyHidden) return;
         LoadSettings();
         Show();
-        UpdateLayout();
+        FitToWorkArea();
         var wa = SystemParameters.WorkArea;
         Left = wa.Right - ActualWidth;
         Top = wa.Bottom - ActualHeight;
@@ -126,6 +233,7 @@ public partial class TrayFlyout : Window
         OptLeak.IsChecked = _settings.PreventSpeakerLeak;
         OptChime.IsChecked = _settings.ConnectChime;
         OptStartup.IsChecked = AutoStart.IsEnabled;
+        if (!_recording) UpdateHotkeyView();
         UpdateModeHint();
         _loading = false;
     }

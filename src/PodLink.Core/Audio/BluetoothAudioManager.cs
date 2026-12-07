@@ -254,6 +254,29 @@ public sealed partial class BluetoothAudioManager : IDisposable
         }
     }
 
+    /// <summary>诊断：该设备每个端点的方向、状态、驱动通道与名称。</summary>
+    public IEnumerable<string> DescribeEndpoints(AppleAudioDevice device)
+    {
+        foreach (var ep in device.Endpoints)
+        {
+            uint s = 0;
+            if (Enumerator.GetDevice(ep.EndpointId, out var dev) == 0)
+            {
+                dev.GetState(out s);
+                Release(dev);
+            }
+            string state = s switch
+            {
+                DeviceState.Active => "可用",
+                DeviceState.Unplugged => "未插入",
+                DeviceState.NotPresent => "不存在",
+                DeviceState.Disabled => "已禁用",
+                _ => $"状态{s}",
+            };
+            yield return $"{(ep.IsRender ? "播放" : "录音")}  {state,-4}  {ShortFilter(ep.FilterId).Split(':')[0],-14}  {ep.FriendlyName}";
+        }
+    }
+
     /// <summary>当前处于活动状态的播放端点（连接后用于设为默认设备）。</summary>
     public string? GetActiveRenderEndpointId(AppleAudioDevice device) => GetActiveEndpointId(device, render: true);
 

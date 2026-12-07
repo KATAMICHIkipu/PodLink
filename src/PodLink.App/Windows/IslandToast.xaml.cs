@@ -30,8 +30,9 @@ public partial class IslandToast : Window
 
     /// <param name="side">右侧绿色小字（如电量），与操作按钮互斥。</param>
     /// <param name="busy">常驻并显示转圈，直到被下一条提示替换（用于连接进度）。</param>
-    public void Present(string title, string message, string? actionText = null, Action? action = null, string? side = null, bool busy = false)
+    public void Present(string title, string message, string? actionText = null, Action? action = null, string? side = null, bool busy = false, bool warn = false)
     {
+        SideText.Foreground = new SolidColorBrush(warn ? Color.FromRgb(0xFF, 0x9F, 0x0A) : Color.FromRgb(0x30, 0xD1, 0x58));
         TitleText.Text = title;
         MessageText.Text = message;
         _action = action;

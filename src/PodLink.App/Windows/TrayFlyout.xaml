@@ -77,6 +77,8 @@
                 <TextBlock Text="行为" Style="{StaticResource Caption}" Margin="4,18,0,8" />
                 <Border CornerRadius="18" Padding="16,4" Background="{DynamicResource CardFill}"
                         BorderBrush="{DynamicResource CardStroke}" BorderThickness="1">
+                    <!-- 屏幕较矮时限制高度、可滚动（见 FitToWorkArea） -->
+                    <ScrollViewer x:Name="TogglesScroll" VerticalScrollBarVisibility="Hidden" Focusable="False">
                     <StackPanel x:Name="Toggles">
                         <CheckBox x:Name="OptPopup" Style="{StaticResource ToggleSwitch}" Content="打开充电盒时显示弹窗" Click="OnToggle" />
                         <Rectangle Height="1" Fill="{DynamicResource Divider}" />
@@ -98,6 +100,32 @@
                         <Rectangle Height="1" Fill="{DynamicResource Divider}" />
                         <CheckBox x:Name="OptStartup" Style="{StaticResource ToggleSwitch}" Content="开机自动启动" Click="OnToggle" />
                     </StackPanel>
+                    </ScrollViewer>
+                </Border>
+
+                <!-- 全局快捷键 -->
+                <TextBlock Text="快捷键" Style="{StaticResource Caption}" Margin="4,18,0,8" />
+                <Border CornerRadius="18" Padding="16,6,12,8" Background="{DynamicResource CardFill}"
+                        BorderBrush="{DynamicResource CardStroke}" BorderThickness="1">
+                    <StackPanel>
+                        <Grid MinHeight="34">
+                            <TextBlock Text="连接 / 断开耳机" FontSize="13" Foreground="{DynamicResource Text}" VerticalAlignment="Center" />
+                            <Button x:Name="HotkeyButton" HorizontalAlignment="Right" VerticalAlignment="Center" Click="OnHotkeyClick"
+                                    Cursor="Hand" FocusVisualStyle="{x:Null}" Background="{DynamicResource SubtleFill}"
+                                    BorderBrush="{DynamicResource CardStroke}">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border CornerRadius="9" Padding="12,5" MinWidth="86" Background="{TemplateBinding Background}"
+                                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1.5">
+                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                    </ControlTemplate>
+                                </Button.Template>
+                                <TextBlock x:Name="HotkeyText" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource Text}" />
+                            </Button>
+                        </Grid>
+                        <TextBlock x:Name="HotkeyHint" FontSize="11.5" Foreground="{DynamicResource TextTertiary}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                    </StackPanel>
                 </Border>
 
                 <!-- 底栏 -->
@@ -107,6 +135,12 @@
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE702;" FontSize="12" Margin="0,1,6,0" />
                                 <TextBlock Text="蓝牙设置" />
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource LinkButton}" Click="OnDiagnose">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE9D9;" FontSize="12" Margin="0,1,6,0" />
+                                <TextBlock Text="诊断" />
                             </StackPanel>
                         </Button>
                         <Button Style="{StaticResource LinkButton}" Click="OnOpenLog">
