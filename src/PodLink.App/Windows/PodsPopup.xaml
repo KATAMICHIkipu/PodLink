@@ -1,0 +1,86 @@
+<Window x:Class="PodLink.App.Windows.PodsPopup"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:c="clr-namespace:PodLink.App.Controls"
+        Title="PodLink" Width="452" SizeToContent="Height"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True" ShowActivated="False"
+        FontFamily="{StaticResource TextFont}" UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="ClearType">
+
+    <Grid x:Name="Root" Margin="26,30,26,18" RenderTransformOrigin="0.5,1" Opacity="0">
+        <Grid.RenderTransform>
+            <TransformGroup>
+                <ScaleTransform x:Name="Scale" ScaleX="0.94" ScaleY="0.94" />
+                <TranslateTransform x:Name="Slide" Y="90" />
+            </TransformGroup>
+        </Grid.RenderTransform>
+
+        <!-- 双层阴影：大范围柔光 + 近距离接触阴影 -->
+        <Border CornerRadius="34" Background="{DynamicResource SurfaceBrush}">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="48" ShadowDepth="14" Direction="270"
+                                  Color="{DynamicResource ShadowColorValue}" Opacity="{DynamicResource ShadowOpacity}" />
+            </Border.Effect>
+        </Border>
+        <Border CornerRadius="34" Background="{DynamicResource SurfaceBrush}">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="6" ShadowDepth="1" Direction="270" Color="#000000" Opacity="0.12" />
+            </Border.Effect>
+        </Border>
+
+        <Border Style="{StaticResource SurfaceBorder}" CornerRadius="34">
+            <Grid Margin="28,22,28,26">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- 标题 -->
+                <Grid>
+                    <StackPanel Margin="2,4,40,0">
+                        <TextBlock x:Name="TitleText" Text="AirPods Pro" FontFamily="{StaticResource DisplayFont}"
+                                   FontSize="21" FontWeight="SemiBold" Foreground="{DynamicResource Text}" TextTrimming="CharacterEllipsis" />
+                        <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
+                            <Ellipse x:Name="StatusDot" Width="7" Height="7" Fill="{DynamicResource TextTertiary}" VerticalAlignment="Center" Margin="0,1,7,0" />
+                            <TextBlock x:Name="SubtitleText" FontSize="12.5" Foreground="{DynamicResource TextSecondary}" />
+                        </StackPanel>
+                    </StackPanel>
+                    <Button x:Name="CloseButton" Style="{StaticResource IconButton}" Content="&#xE711;"
+                            HorizontalAlignment="Right" VerticalAlignment="Top" Click="OnCloseClick" ToolTip="关闭" />
+                </Grid>
+
+                <!-- 产品插画 + 聚光灯 -->
+                <Grid Grid.Row="1" Height="178" Margin="0,6,0,0">
+                    <Ellipse x:Name="Spotlight" Width="300" Height="190" IsHitTestVisible="False" />
+                    <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Grid.RenderTransform>
+                            <TranslateTransform x:Name="ArtFloat" />
+                        </Grid.RenderTransform>
+                        <c:PodsArt x:Name="Art" Height="162" />
+                    </Grid>
+                </Grid>
+
+                <!-- 电量 -->
+                <UniformGrid Grid.Row="2" Columns="3" Margin="0,10,0,0">
+                    <c:BatteryGauge x:Name="LeftGauge" Label="左耳" />
+                    <c:BatteryGauge x:Name="RightGauge" Label="右耳" />
+                    <c:BatteryGauge x:Name="CaseGauge" Label="充电盒" />
+                </UniformGrid>
+
+                <!-- 主操作 -->
+                <Button x:Name="PrimaryButton" Grid.Row="3" Margin="0,26,0,0" Style="{StaticResource AccentButton}" Click="OnPrimaryClick">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock x:Name="PrimaryIcon" FontFamily="{StaticResource IconFont}" FontSize="15" VerticalAlignment="Center" Margin="0,1,9,0" Text="&#xE7F6;" />
+                        <TextBlock x:Name="PrimaryText" Text="连接到此电脑" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <TextBlock x:Name="HintText" Grid.Row="4" Margin="0,12,0,0" HorizontalAlignment="Center" TextAlignment="Center"
+                           FontSize="12" Foreground="{DynamicResource TextTertiary}" TextWrapping="Wrap" Visibility="Collapsed" />
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

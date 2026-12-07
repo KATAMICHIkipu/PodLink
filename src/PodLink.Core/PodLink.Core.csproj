@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <RootNamespace>PodLink.Core</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- SystemEvents（锁屏/唤醒）来自本机已安装的 WindowsDesktop 运行时，无需额外下载 -->
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
+  </ItemGroup>
+</Project>

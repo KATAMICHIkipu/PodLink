@@ -1,0 +1,79 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using PodLink.Core.Diagnostics;
+
+namespace PodLink.Core.Settings;
+
+public enum ConnectMode
+{
+    /// <summary>智能：在电脑前戴上耳机、或电脑开始出声时连接；耳机正被其他设备播放/通话时不抢。</summary>
+    Smart,
+    /// <summary>电脑优先：戴上就连（通话中除外）。</summary>
+    PreferPc,
+    /// <summary>手动：只弹窗与提示，不自动连接。</summary>
+    Manual,
+}
+
+public sealed class AppSettings
+{
+    public ConnectMode Mode { get; set; } = ConnectMode.Smart;
+    public bool ShowLidPopup { get; set; } = true;
+    /// <summary>开盖时就开始连接（耳机未连到其他设备且正在用电脑时）。</summary>
+    public bool ConnectOnLidOpen { get; set; } = true;
+    public bool PauseOnEarRemoval { get; set; } = true;
+    public bool ResumeOnEarInsert { get; set; } = true;
+    public bool AutoSwitchOnPcAudio { get; set; } = true;
+    public bool ReleaseOnLock { get; set; } = true;
+    public bool SetAsDefaultOutput { get; set; } = true;
+    /// <summary>连接后把麦克风与通话设备也切到耳机，断开后恢复原设备。</summary>
+    public bool SetAsDefaultMic { get; set; } = true;
+    /// <summary>防外放：耳机断开时暂停电脑播放；连接过程中暂停并静音扬声器，连上后恢复。</summary>
+    public bool PreventSpeakerLeak { get; set; } = true;
+    /// <summary>连接成功后（戴着耳机时）在耳机里播放提示音。</summary>
+    public bool ConnectChime { get; set; } = true;
+    public bool LaunchAtStartup { get; set; }
+    /// <summary>连接过程中被临时静音的扬声器；程序异常退出后下次启动据此恢复。</summary>
+    public string? PendingUnmuteEndpoint { get; set; }
+    public int PopupMinRssi { get; set; } = -72;
+    /// <summary>用户指定的耳机地址（有多副苹果耳机时）；为空时取第一副。</summary>
+    public ulong? DeviceAddress { get; set; }
+    public bool VerboseLog { get; set; }
+
+    [JsonIgnore] public string? FilePath { get; private set; }
+
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    public static AppSettings Load(string path)
+    {
+        AppSettings s;
+        try
+        {
+            s = File.Exists(path) ? JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), Json) ?? new() : new();
+        }
+        catch (Exception ex)
+        {
+            Log.Error("读取设置失败，使用默认值", ex);
+            s = new();
+        }
+        s.FilePath = path;
+        return s;
+    }
+
+    public void Save()
+    {
+        if (FilePath is null) return;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, Json));
+        }
+        catch (Exception ex)
+        {
+            Log.Error("保存设置失败", ex);
+        }
+    }
+}
