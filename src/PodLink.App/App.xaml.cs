@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Windows;
 using PodLink.App.Interop;
 using PodLink.App.Theming;
@@ -95,10 +96,34 @@ public partial class App : Application
             RunDemo(e.Args.Contains("--connected"));
             return;
         }
+        // 启动提示等首次设备查找完成后再决定：没配对耳机时改为配对引导
+        _startupToast = !e.Args.Contains("--background");
         _engine.Start();
+    }
 
-        if (!e.Args.Contains("--background") && !FullScreenDetector.IsActive())
-            _toast.Present("PodLink 已在后台运行", "打开充电盒或戴上耳机即可自动连接", side: null);
+    private bool _startupToast;
+    private bool _pairHintShown;
+
+    /// <summary>首次拿到引擎状态：未配对耳机时引导去配对，否则按需显示"已在后台运行"。</summary>
+    private void OnFirstState(EngineView v)
+    {
+        if (FullScreenDetector.IsActive()) return;
+        if (v.Link == PcLinkState.NoDevice)
+        {
+            _pairHintShown = true;
+            _toast?.Present("还没有配对 AirPods", "按住充电盒背面按钮至白灯闪烁，再到蓝牙设置添加",
+                "去配对", OpenBluetoothSettings);
+        }
+        else if (_startupToast)
+        {
+            _toast?.Present("PodLink 已在后台运行", "打开充电盒或戴上耳机即可自动连接", side: null);
+        }
+    }
+
+    private static void OpenBluetoothSettings()
+    {
+        try { Process.Start(new ProcessStartInfo("ms-settings:bluetooth") { UseShellExecute = true }); }
+        catch (Exception ex) { Log.Error("打开蓝牙设置失败", ex); }
     }
 
     /// <summary>开盖弹窗；全屏（游戏、视频、演示）时改为顶部小胶囊，不遮挡画面。</summary>
@@ -173,6 +198,17 @@ public partial class App : Application
         if (_popup?.IsShowing == true) _popup.Update(v);
 
         bool popupOpen = _popup?.IsShowing == true;
+        if (prev is null)
+        {
+            OnFirstState(v);
+        }
+        else if (_pairHintShown && prev.Link == PcLinkState.NoDevice && v.Link != PcLinkState.NoDevice && !popupOpen)
+        {
+            // 刚按引导配对完成
+            _pairHintShown = false;
+            _toast?.Present(v.DisplayName, "配对完成，之后戴上耳机就会自动连接", side: null);
+        }
+
         if (v.Link == PcLinkState.Connecting && !popupOpen)
         {
             // 连接中：常驻胶囊 + 分步进度，直到连上或失败
