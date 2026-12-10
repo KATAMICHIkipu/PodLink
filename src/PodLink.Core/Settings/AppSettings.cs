@@ -18,8 +18,14 @@ public sealed class AppSettings
 {
     public ConnectMode Mode { get; set; } = ConnectMode.Smart;
     public bool ShowLidPopup { get; set; } = true;
-    /// <summary>开盖时就开始连接（耳机未连到其他设备且正在用电脑时）。</summary>
-    public bool ConnectOnLidOpen { get; set; } = true;
+    /// <summary>
+    /// 开盖时就开始连接（耳机未连到其他设备且正在用电脑时）。默认关闭：耳机在盒里时
+    /// 免提（麦克风）通道建立不起来，连接反而要 20 多秒且本次没有麦克风，不如戴上再连。
+    /// </summary>
+    public bool ConnectOnLidOpen { get; set; }
+    /// <summary>设置文件格式版本，用于升级时调整旧默认值。</summary>
+    public int SettingsVersion { get; set; }
+    private const int CurrentVersion = 2;
     public bool PauseOnEarRemoval { get; set; } = true;
     public bool ResumeOnEarInsert { get; set; } = true;
     public bool AutoSwitchOnPcAudio { get; set; } = true;
@@ -63,6 +69,17 @@ public sealed class AppSettings
             s = new();
         }
         s.FilePath = path;
+        if (s.SettingsVersion < CurrentVersion)
+        {
+            // v2：开盖就连改为默认关闭（旧版本默认开启，已保存的值一并改掉）
+            if (s.SettingsVersion < 2 && s.ConnectOnLidOpen)
+            {
+                s.ConnectOnLidOpen = false;
+                Log.Info("设置升级：已关闭「开盖就连」，改为戴上耳机再连接");
+            }
+            s.SettingsVersion = CurrentVersion;
+            s.Save();
+        }
         return s;
     }
 

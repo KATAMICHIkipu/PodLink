@@ -82,7 +82,7 @@
                     <StackPanel x:Name="Toggles">
                         <CheckBox x:Name="OptPopup" Style="{StaticResource ToggleSwitch}" Content="打开充电盒时显示弹窗" Click="OnToggle" />
                         <Rectangle Height="1" Fill="{DynamicResource Divider}" />
-                        <CheckBox x:Name="OptLidConnect" Style="{StaticResource ToggleSwitch}" Content="打开充电盒时就开始连接（更快）" Click="OnToggle" />
+                        <CheckBox x:Name="OptLidConnect" Style="{StaticResource ToggleSwitch}" Content="打开充电盒时就开始连接（可能没有麦克风）" Click="OnToggle" />
                         <Rectangle Height="1" Fill="{DynamicResource Divider}" />
                         <CheckBox x:Name="OptPause" Style="{StaticResource ToggleSwitch}" Content="摘下耳机暂停，戴回继续" Click="OnToggle" />
                         <Rectangle Height="1" Fill="{DynamicResource Divider}" />
